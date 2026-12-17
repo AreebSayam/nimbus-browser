@@ -1,0 +1,13 @@
+frontend
+node_modules
+**/node_modules
+.git
+*.md
+*.ps1
+backend/.env
+backend/checkpoints
+backend/profiles
+backend/downloads
+backend/browser-test.png
+playwright-report
+test-results

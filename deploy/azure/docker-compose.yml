@@ -1,0 +1,40 @@
+# Runs the backend + automatic HTTPS (Caddy) on one Linux server.
+# Usage (on the server, inside this folder):  sudo docker compose up -d --build
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    shm_size: "1gb"          # Chromium needs shared memory
+    env_file: .env
+    environment:
+      PORT: "7860"
+      NODE_ENV: production
+    volumes:                 # keep user profiles/workspaces across restarts
+      - opera-profiles:/app/backend/profiles
+      - opera-checkpoints:/app/backend/checkpoints
+      - opera-downloads:/app/backend/downloads
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  opera-profiles:
+  opera-checkpoints:
+  opera-downloads:
+  caddy-data:
+  caddy-config:

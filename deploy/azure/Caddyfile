@@ -1,0 +1,5 @@
+# Caddy gets a free HTTPS certificate automatically and forwards
+# both normal requests and WebSockets to the backend container.
+{$DOMAIN} {
+	reverse_proxy backend:7860
+}

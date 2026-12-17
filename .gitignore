@@ -1,0 +1,40 @@
+﻿# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+build/
+coverage/
+
+# Browser data and downloads
+downloads/
+backend/checkpoints/
+backend/profiles/
+backend/downloads/
+
+# Test artifacts and reports
+playwright-report/
+test-results/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local editor files
+.vscode/
+.idea/
+*.local
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Generated browser diagnostic screenshot
+backend/browser-test.png
