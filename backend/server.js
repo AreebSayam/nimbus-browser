@@ -1317,7 +1317,7 @@ async function startScreenCapture(session, tab) {
 
     await cdp.send('Page.startScreencast', {
       format: 'jpeg',
-      quality: 65,
+      quality: 50,
       maxWidth: 1600,
       maxHeight: 1000,
       everyNthFrame: 1
@@ -1578,7 +1578,7 @@ session.lastActivityAt = Date.now();
       if (activeTab) {
        const screenshot = await activeTab.page.screenshot({
           type: 'jpeg',
-          quality: 65
+          quality: 50
         });
 
 const viewport = activeTab.page.viewportSize();
