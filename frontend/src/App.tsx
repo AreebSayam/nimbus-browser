@@ -1321,7 +1321,7 @@ setTabIslands((previous) =>
 
     if (!/^https?:\/\//i.test(url)) {
       if (url.includes(' ') || !url.includes('.')) {
-        url = `https://duckduckgo.com/?q=${encodeURIComponent(url)}`;
+        url = `https://search.brave.com/search?q=${encodeURIComponent(url)}`;
       } else {
         url = `https://${url}`;
       }
