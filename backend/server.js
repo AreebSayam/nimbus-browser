@@ -542,70 +542,12 @@ app.get('/api/profiles', requireHttpSession, async (req, res) => {
   }
 });
 
-app.post('/api/profiles', requireHttpSession, async (req, res) => {
-  try {
-    const profiles = await getOrCreateProfiles(req.browserSession.recoveryId);
-    if (profiles.length >= MAX_PROFILES_PER_OWNER) return res.status(409).json({ message: `You can create up to ${MAX_PROFILES_PER_OWNER} profiles.` });
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 32) : '';
-    const color = typeof req.body?.color === 'string' && /^#[0-9a-f]{6}$/i.test(req.body.color) ? req.body.color : '#6d5dfc';
-    if (!name) return res.status(400).json({ message: 'Profile name is required.' });
-    if (profiles.some((item) => item.name.toLowerCase() === name.toLowerCase())) return res.status(409).json({ message: 'A profile with that name already exists.' });
-    const profile = { id: crypto.randomUUID(), name, color, createdAt: Date.now(), updatedAt: Date.now(), isDefault: false };
-    const updated = [...profiles, profile];
-    await saveProfiles(req.browserSession.recoveryId, updated);
-    return res.status(201).json({ profile, profiles: updated });
-  } catch (error) {
-    console.error('Profile create failed:', error.message);
-    return res.status(500).json({ message: 'Unable to create browser profile.' });
-  }
-});
-
-app.patch('/api/profiles/:id', requireHttpSession, async (req, res) => {
-  try {
-    if (!safeProfileId(req.params.id)) return res.status(400).json({ message: 'Invalid profile.' });
-    const profiles = await getOrCreateProfiles(req.browserSession.recoveryId);
-    const existing = profiles.find((item) => item.id === req.params.id);
-    if (!existing) return res.status(404).json({ message: 'Profile not found.' });
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 32) : existing.name;
-    const color = typeof req.body?.color === 'string' && /^#[0-9a-f]{6}$/i.test(req.body.color) ? req.body.color : existing.color;
-    if (!name) return res.status(400).json({ message: 'Profile name cannot be empty.' });
-    if (profiles.some((item) => item.id !== existing.id && item.name.toLowerCase() === name.toLowerCase())) return res.status(409).json({ message: 'A profile with that name already exists.' });
-    const updated = profiles.map((item) => item.id === existing.id ? { ...item, name, color, updatedAt: Date.now() } : item);
-    await saveProfiles(req.browserSession.recoveryId, updated);
-    return res.json({ profile: updated.find((item) => item.id === existing.id), profiles: updated });
-  } catch (error) {
-    console.error('Profile update failed:', error.message);
-    return res.status(500).json({ message: 'Unable to update browser profile.' });
-  }
-});
-
-app.delete('/api/profiles/:id', requireHttpSession, async (req, res) => {
-  try {
-    if (!safeProfileId(req.params.id)) return res.status(400).json({ message: 'Invalid profile.' });
-    if (req.params.id === req.browserSession.profileId) return res.status(409).json({ message: 'Switch to another profile before deleting this one.' });
-    const profiles = await getOrCreateProfiles(req.browserSession.recoveryId);
-    const existing = profiles.find((item) => item.id === req.params.id);
-    if (!existing) return res.status(404).json({ message: 'Profile not found.' });
-    if (existing.isDefault) return res.status(409).json({ message: 'The primary Personal profile cannot be deleted.' });
-    if (profileSessionLocks.has(recoveryLockKey(req.browserSession.recoveryId, existing.id))) {
-      return res.status(409).json({ message: 'This profile is currently active in another browser session and cannot be deleted yet.' });
-    }
-    if (profiles.length <= 1) return res.status(409).json({ message: 'At least one profile must remain.' });
-    const updated = profiles.filter((item) => item.id !== existing.id);
-    await saveProfiles(req.browserSession.recoveryId, updated);
-    await fs.rm(profileStoragePath(req.browserSession.recoveryId, existing.id), { force: true }).catch(() => {});
-    await fs.rm(`${profileStoragePath(req.browserSession.recoveryId, existing.id)}.previous`, { force: true }).catch(() => {});
-    await fs.rm(checkpointPath(req.browserSession.recoveryId, existing.id), { force: true }).catch(() => {});
-    await fs.rm(`${checkpointPath(req.browserSession.recoveryId, existing.id)}.previous`, { force: true }).catch(() => {});
-    await fs.rm(recoveryHistoryPath(req.browserSession.recoveryId, existing.id), { force: true }).catch(() => {});
-    await fs.rm(path.join(DOWNLOADS_DIR, `${req.browserSession.recoveryId}-${existing.id}`), { recursive: true, force: true }).catch(() => {});
-    await fs.rm(workspaceStorePath(req.browserSession.recoveryId, existing.id), { force: true }).catch(() => {});
-    return res.json({ profiles: updated });
-  } catch (error) {
-    console.error('Profile delete failed:', error.message);
-    return res.status(500).json({ message: 'Unable to delete browser profile.' });
-  }
-});
+// Multiple browser profiles were removed: each account now has one browser identity.
+for (const [method, route] of [['post', '/api/profiles'], ['patch', '/api/profiles/:id'], ['delete', '/api/profiles/:id']]) {
+  app[method](route, requireHttpSession, (req, res) => {
+    res.status(410).json({ message: 'Multiple profiles are no longer supported. Each account has one browser profile.' });
+  });
+}
 
 // Named WorkGuard workspaces are stored per recovery identity and browser profile.
 async function readWorkspaces(session) {
@@ -813,7 +755,7 @@ app.get(['/health', '/health/ready'], (req, res) => {
 // Username/password login. Returns a signed login token used to open a browser session.
 app.get('/auth/config', requireAllowedBrowserOrigin, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ loginRequired: auth.enabled });
+  res.json({ loginRequired: auth.enabled, signupEnabled: auth.signupEnabled });
 });
 
 app.post('/auth/login', requireAllowedBrowserOrigin, (req, res) => {
@@ -824,7 +766,24 @@ app.post('/auth/login', requireAllowedBrowserOrigin, (req, res) => {
     if (result.status === 429) res.setHeader('Retry-After', '900');
     return res.status(result.status).json({ message: result.message });
   }
-  return res.json({ loginToken: result.token, expiresAt: result.expiresAt, username: result.username });
+  return res.json({ loginToken: result.token, expiresAt: result.expiresAt, username: result.username, createdAt: result.createdAt });
+});
+
+// Self-service account creation (signs the new user in immediately).
+app.post('/auth/register', requireAllowedBrowserOrigin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const result = auth.register(req.body?.username, req.body?.password, req.ip || req.socket.remoteAddress || 'unknown');
+  if (!result.ok) {
+    if (result.status === 429) res.setHeader('Retry-After', '3600');
+    return res.status(result.status).json({ message: result.message });
+  }
+  return res.status(201).json({ loginToken: result.token, expiresAt: result.expiresAt, username: result.username, createdAt: result.createdAt });
+});
+
+// Details of the signed-in account.
+app.get('/auth/me', requireAllowedBrowserOrigin, auth.requireLogin, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json(auth.getAccount(req.authUser.username) || { username: req.authUser.username });
 });
 
 // Create a separate browser context for each authenticated user.
