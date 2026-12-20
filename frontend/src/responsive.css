@@ -173,3 +173,88 @@ img, svg, video, canvas { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* =========================================================
+   TABS BUTTON + CARD SWITCHER (Opera-mobile style)
+   ========================================================= */
+.mobile-tabs-button { display: none; }
+
+.tab-switcher {
+  position: fixed; inset: 0; z-index: 9000;
+  display: flex; flex-direction: column;
+  background: var(--bg); color: var(--text);
+  padding-top: env(safe-area-inset-top);
+}
+.tab-switcher-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 16px; border-bottom: 1px solid var(--border);
+  background: var(--panel); font-size: 15px;
+}
+.tab-switcher-done {
+  border: 0; border-radius: 18px; padding: 7px 16px;
+  background: var(--accent); color: #fff; font-weight: 600; font-size: 13px;
+}
+.tab-switcher-grid {
+  flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px; padding: 14px; align-content: start;
+}
+.tab-card {
+  display: flex; flex-direction: column; min-width: 0;
+  border: 2px solid var(--border); border-top-width: 4px;
+  border-radius: 14px; background: var(--panel); overflow: hidden;
+  cursor: pointer; text-align: left;
+}
+.tab-card-active { border-color: var(--accent); }
+.tab-card-head {
+  display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 10px;
+  font-size: 12px; color: var(--text);
+}
+.tab-card-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-card-head button {
+  display: grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px;
+  border: 0; border-radius: 50%; background: var(--panel-2); color: var(--muted);
+}
+.tab-card-body {
+  flex: 1; min-height: 96px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 8px;
+  background: var(--panel-2); color: var(--muted); padding: 10px;
+}
+.tab-card-body small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.tab-card-new {
+  align-items: center; justify-content: center; gap: 6px; min-height: 140px;
+  border-style: dashed; color: var(--muted); font-size: 12px; background: transparent;
+}
+
+/* =========================================================
+   PHONE MODE: no tab bar, tabs button in sidebar, real mobile view
+   ========================================================= */
+@media (max-width: 720px) {
+  /* remove the tab bar completely (keep the node so fixed dialogs inside still work) */
+  .tab-bar {
+    height: 0; min-height: 0; padding: 0; margin: 0; border: 0; gap: 0; overflow: visible;
+  }
+  .tab-bar > .opera-logo,
+  .tabs-container > .tab-island,
+  .tabs-container > .standalone-tab,
+  .tabs-container > .new-tab { display: none !important; }
+  .tabs-container { height: 0; flex: 0 0 0; overflow: visible; }
+
+  .mobile-tabs-button { display: flex; }
+  .sidebar-item.mobile-tabs-button .mobile-tabs-count {
+    display: inline-grid !important; place-items: center;
+    min-width: 20px; height: 20px; padding: 0 4px;
+    border: 2px solid currentColor; border-radius: 6px;
+    font-size: 11px; font-weight: 700; line-height: 1;
+  }
+
+  .find-in-page-bar { top: 44px; }
+
+  /* the streamed page fills the whole screen instead of a 16:10 box */
+  .browser-area { padding: 0; }
+  .browser-screen {
+    aspect-ratio: auto; max-width: none; width: 100%; height: 100%;
+    border-radius: 0; box-shadow: none;
+  }
+  .browser-frame { object-fit: fill; }
+}

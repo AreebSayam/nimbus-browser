@@ -37,6 +37,8 @@ import {
   Newspaper,
   ChevronRight,
   PanelLeftOpen,
+  Pencil,
+  Check,
   Cloud,
   Monitor,
   LogOut,
@@ -209,6 +211,15 @@ function getSidebarFeatureIcon(id: string) {
   }
 }
 
+
+type BrowserProfile = {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: number;
+  updatedAt: number;
+  isDefault?: boolean;
+};
 
 type SessionAuthResponse = {
   sessionToken?: string;
@@ -447,6 +458,18 @@ const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
  const sidebarOpen = showSidebar && (!autoHideSidebar || sidebarHovering);
 const [lightTheme, setLightTheme] = useState(() => loadFromStorage('opera-light-theme', true));
 const [activeProfileId, setActiveProfileId] = useState(() => localStorage.getItem('opera-active-profile-id') || '');
+const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
+const [profilesLoading, setProfilesLoading] = useState(true);
+const [profileActionError, setProfileActionError] = useState('');
+const [profileBusy, setProfileBusy] = useState(false);
+const [profileName, setProfileName] = useState(() => loadFromStorage('opera-profile-name', 'Personal'));
+const [profileColor, setProfileColor] = useState(() => loadFromStorage('opera-profile-color', '#6d5dfc'));
+const [newProfileName, setNewProfileName] = useState('');
+const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+const [editingProfileName, setEditingProfileName] = useState('');
+const [editingProfileColor, setEditingProfileColor] = useState('#6d5dfc');
+const [pendingProfileSwitch, setPendingProfileSwitch] = useState<BrowserProfile | null>(null);
+const [pendingProfileDelete, setPendingProfileDelete] = useState<BrowserProfile | null>(null);
 const [checkpointInfo, setCheckpointInfo] = useState('Automatic recovery is enabled');
 const [workGuardReport, setWorkGuardReport] = useState<WorkGuardReport | null>(null);
 const [workGuardLabReport, setWorkGuardLabReport] = useState<WorkGuardLabReport | null>(null);
@@ -467,6 +490,8 @@ const sidebarSetupTriggerRef = useRef<HTMLButtonElement>(null);
 useEffect(() => { localStorage.setItem('opera-show-sidebar', JSON.stringify(showSidebar)); }, [showSidebar]);
 useEffect(() => { localStorage.setItem('opera-auto-hide-sidebar', JSON.stringify(autoHideSidebar)); }, [autoHideSidebar]);
 useEffect(() => { localStorage.setItem('opera-light-theme', JSON.stringify(lightTheme)); }, [lightTheme]);
+useEffect(() => { localStorage.setItem('opera-profile-name', JSON.stringify(profileName)); }, [profileName]);
+useEffect(() => { localStorage.setItem('opera-profile-color', JSON.stringify(profileColor)); }, [profileColor]);
 useEffect(() => {
   tabIslandsRef.current = tabIslands;
   localStorage.setItem(profileStorageKey('opera-tab-islands'), JSON.stringify(tabIslands));
@@ -1159,27 +1184,43 @@ setTabIslands((previous) =>
 
 
 
-  // Each account has one browser profile; load its id so local data stays per account.
+  // Load server-managed browser profiles after the authenticated session is ready.
   useEffect(() => {
     if (!sessionToken) return;
     let cancelled = false;
     fetch(`${API_BASE_URL}/api/profiles`, { headers: { Authorization: `Bearer ${sessionToken}` } })
       .then(async (response) => {
         const data = await response.json();
-        if (!response.ok || cancelled) return;
-        const selectedId = typeof data.activeProfileId === 'string' ? data.activeProfileId : '';
-        if (!selectedId) return;
-        // Migrate legacy single-profile local data into this account's storage once.
-        for (const baseKey of ['opera-bookmarks', 'opera-history', 'opera-downloads', 'opera-tab-islands'] as const) {
-          const targetKey = `${baseKey}:${selectedId}`;
-          if (localStorage.getItem(targetKey) === null) {
-            localStorage.setItem(targetKey, localStorage.getItem(baseKey) ?? '[]');
+        if (!response.ok) throw new Error(data.message || 'Unable to load profiles.');
+        if (cancelled) return;
+        const list = Array.isArray(data.profiles) ? data.profiles as BrowserProfile[] : [];
+        setProfiles(list);
+        const selected = list.find((item) => item.id === data.activeProfileId) || list[0];
+        if (selected) {
+          // Migrate legacy single-profile local data into the first server profile once.
+          const profileKeys = [
+            'opera-bookmarks',
+            'opera-history',
+            'opera-downloads',
+            'opera-tab-islands'
+          ] as const;
+          for (const baseKey of profileKeys) {
+            const targetKey = `${baseKey}:${selected.id}`;
+            if (localStorage.getItem(targetKey) === null) {
+              const legacyValue = localStorage.getItem(baseKey);
+              localStorage.setItem(targetKey, legacyValue ?? '[]');
+            }
           }
+          setActiveProfileId(selected.id);
+          localStorage.setItem('opera-active-profile-id', selected.id);
+          setProfileName(selected.name);
+          setProfileColor(selected.color);
+          localStorage.setItem('opera-profile-name', JSON.stringify(selected.name));
+          localStorage.setItem('opera-profile-color', JSON.stringify(selected.color));
         }
-        setActiveProfileId(selectedId);
-        localStorage.setItem('opera-active-profile-id', selectedId);
       })
-      .catch(() => { /* profile id is optional; the browser keeps working without it */ });
+      .catch((error) => { if (!cancelled) setProfileActionError(error instanceof Error ? error.message : 'Unable to load profiles.'); })
+      .finally(() => { if (!cancelled) setProfilesLoading(false); });
     return () => { cancelled = true; };
   }, [sessionToken]);
 
@@ -1235,12 +1276,18 @@ setTabIslands((previous) =>
 
     const observer = new ResizeObserver(() => {
       const width = Math.round(browserElement.clientWidth);
-      const height = Math.round(width / 1.6);
+      const mobile = window.matchMedia('(max-width: 720px)').matches;
+      // On phones the remote browser gets the real screen shape so
+      // websites render their own mobile layout instead of a shrunk desktop.
+      const height = mobile
+        ? Math.round(browserElement.clientHeight)
+        : Math.round(width / 1.6);
 
       if (width > 0 && height > 0) {
         socketRef.current?.emit('browser:resize', {
           width,
-          height
+          height,
+          mobile
         });
       }
     });
@@ -1249,6 +1296,68 @@ setTabIslands((previous) =>
 
     return () => observer.disconnect();
   }, [page, sidebarOpen]);
+
+  // Blank tabs ("+") have nothing to stream: always show Home for them,
+  // and show the live browser again for tabs that have a real page.
+  const activeTabId = tabs.find((tab) => tab.active)?.id ?? '';
+  const activeTabIsBlank = (() => {
+    const url = (tabs.find((tab) => tab.active)?.url || '').trim().toLowerCase();
+    return !url || url === 'about:blank';
+  })();
+  useEffect(() => {
+    if (!activeTabId) return;
+    setPage((current) => {
+      if (activeTabIsBlank) return current === 'browser' ? 'home' : current;
+      return current;
+    });
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (activeTabIsBlank) setAddress('');
+  }, [activeTabId, activeTabIsBlank]);
+
+  // Mobile (Opera-mobile style) tab switcher
+  const [tabSwitcherOpen, setTabSwitcherOpen] = useState(false);
+
+  function pickTabFromSwitcher(id: string) {
+    switchTab(id);
+    setTabSwitcherOpen(false);
+  }
+
+  function newTabFromSwitcher() {
+    newTab();
+    setTabSwitcherOpen(false);
+  }
+
+  // Drag one standalone tab onto another to group them into a new island.
+  function createIslandFromTabs(draggedId: string, targetId: string) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    setTabIslands((previous) => {
+      const cleaned = previous
+        .map((island) => ({
+          ...island,
+          tabIds: island.tabIds.filter((id) => id !== draggedId)
+        }))
+        .filter((island) => island.tabIds.length > 0 || false);
+      const targetIsland = cleaned.find((island) => island.tabIds.includes(targetId));
+      if (targetIsland) {
+        return cleaned.map((island) =>
+          island.id === targetIsland.id
+            ? { ...island, tabIds: [...island.tabIds, draggedId], collapsed: false }
+            : island
+        );
+      }
+      return [
+        ...cleaned,
+        {
+          id: crypto.randomUUID(),
+          name: `Island ${cleaned.length + 1}`,
+          color: ISLAND_COLORS[cleaned.length % ISLAND_COLORS.length],
+          tabIds: [targetId, draggedId],
+          collapsed: false
+        }
+      ];
+    });
+    setDraggedTabId(null);
+  }
 
   function openUrlInNewTab(rawUrl: string) {
     let url = rawUrl.trim();
@@ -1280,7 +1389,7 @@ setTabIslands((previous) =>
 
     if (!/^https?:\/\//i.test(url)) {
       if (url.includes(' ') || !url.includes('.')) {
-        url = `https://search.brave.com/search?q=${encodeURIComponent(url)}`;
+        url = `https://www.google.com/search?q=${encodeURIComponent(url)}`;
       } else {
         url = `https://${url}`;
       }
@@ -1459,24 +1568,87 @@ setTabIslands((previous) =>
     finally { setWorkspaceBusy(false); }
   }
 
-  async function signOut() {
+  async function createBrowserProfile() {
+    const name = newProfileName.trim();
+    if (!name || !sessionToken || profileBusy || profiles.length >= 8) return;
+    setProfileBusy(true);
+    setProfileActionError('');
     try {
-      if (sessionToken) {
-        await fetch(`${API_BASE_URL}/auth/end`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ preserveRecovery: true })
-        });
+      const response = await fetch(`${API_BASE_URL}/api/profiles`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` }, body: JSON.stringify({ name }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not create profile.');
+      setProfiles(data.profiles || []);
+      setNewProfileName('');
+    } catch (error) { setProfileActionError(error instanceof Error ? error.message : 'Could not create profile.'); }
+    finally { setProfileBusy(false); }
+  }
+
+  async function updateBrowserProfile(profileId: string, updates: { name?: string; color?: string }) {
+    if (!sessionToken || profileBusy) return false;
+    setProfileBusy(true);
+    setProfileActionError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/profiles/${profileId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` }, body: JSON.stringify(updates) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not update profile.');
+      setProfiles(data.profiles || []);
+      const updated = data.profile as BrowserProfile;
+      if (updated.id === activeProfileId) {
+        setProfileName(updated.name);
+        setProfileColor(updated.color);
+        localStorage.setItem('opera-profile-name', JSON.stringify(updated.name));
+        localStorage.setItem('opera-profile-color', JSON.stringify(updated.color));
       }
-    } catch {
-      // Sign out locally even if the server cannot be reached.
+      return true;
+    } catch (error) {
+      setProfileActionError(error instanceof Error ? error.message : 'Could not update profile.');
+      return false;
+    } finally { setProfileBusy(false); }
+  }
+
+  async function deleteBrowserProfile(profile: BrowserProfile) {
+    if (!sessionToken || profile.id === activeProfileId || profileBusy) return;
+    setProfileBusy(true);
+    setProfileActionError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/profiles/${profile.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${sessionToken}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not delete profile.');
+      setProfiles(data.profiles || []);
+      for (const key of ['opera-bookmarks', 'opera-history', 'opera-downloads', 'opera-tab-islands']) {
+        localStorage.removeItem(`${key}:${profile.id}`);
+      }
+      setPendingProfileDelete(null);
+    } catch (error) { setProfileActionError(error instanceof Error ? error.message : 'Could not delete profile.'); }
+    finally { setProfileBusy(false); }
+  }
+
+  async function switchBrowserProfile(profile: BrowserProfile) {
+    if (!sessionToken || profile.id === activeProfileId || profileBusy) return;
+    setProfileBusy(true);
+    setProfileActionError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/end`, { method: 'POST', headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ preserveRecovery: true }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not save the current profile.');
+      localStorage.setItem('opera-active-profile-id', profile.id);
+      sessionStorage.removeItem('opera-session-token');
+      window.location.reload();
+    } catch (error) {
+      setProfileActionError(error instanceof Error ? error.message : 'Could not switch profile.');
+      setProfileBusy(false);
+      setPendingProfileSwitch(null);
     }
-    socketRef.current?.disconnect();
-    for (const key of ['opera-session-token', 'opera-login-token', 'opera-username', 'opera-account-since']) {
-      sessionStorage.removeItem(key);
+  }
+
+  async function saveProfileEdits(profile: BrowserProfile) {
+    const name = editingProfileName.trim();
+    if (!name) {
+      setProfileActionError('Enter a profile name.');
+      return;
     }
-    localStorage.removeItem('opera-active-profile-id');
-    window.location.reload();
+    const saved = await updateBrowserProfile(profile.id, { name, color: editingProfileColor });
+    if (saved) setEditingProfileId(null);
   }
 
   function toggleToolbarPanel(
@@ -1503,7 +1675,13 @@ setTabIslands((previous) =>
     latestFrameRef.current = '';
     setHasFrame(false);
 
-    setPage('browser');
+    // Blank tabs (the ones opened with "+") have no website to stream,
+    // so show the Home / speed-dial page instead of a white about:blank screen.
+    const targetTab = tabs.find((tab) => tab.id === id);
+    const targetUrl = (targetTab?.url || '').trim().toLowerCase();
+    const isBlankTab = !targetUrl || targetUrl === 'about:blank';
+
+    setPage(isBlankTab ? 'home' : 'browser');
     socketRef.current?.emit('browser:tab:switch', { id });
   }
 
@@ -1731,8 +1909,6 @@ function closeIsland(islandId: string) {
       sessionStorage.removeItem('opera-session-token');
       localStorage.removeItem('opera-recovery-id');
       sessionStorage.removeItem('opera-login-token');
-      sessionStorage.removeItem('opera-username');
-      sessionStorage.removeItem('opera-account-since');
       setConnected(false);
       setTabs([]);
       setDownloads([]);
@@ -1975,11 +2151,6 @@ function closeIsland(islandId: string) {
     });
   }
 
-  const accountName = sessionStorage.getItem('opera-username') || 'Guest';
-  const accountInitial = accountName.slice(0, 1).toUpperCase();
-  const accountColor = '#6d5dfc';
-  const sinceValue = Number(sessionStorage.getItem('opera-account-since'));
-  const accountSince = sinceValue > 0 ? new Date(sinceValue).toLocaleDateString() : 'Operator account';
   const activeTab = tabs.find((tab) => tab.active);
 
 
@@ -2023,9 +2194,10 @@ function closeIsland(islandId: string) {
   '--island-color': island.color
 } as CSSProperties & { '--island-color': string }}
           title={`${island.name} — double-click the colored strip to rename`}
-          onDragOver={(event) => event.preventDefault()}
+          onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
           onDrop={(event) => {
             event.preventDefault();
+            event.stopPropagation();
 
             if (draggedTabId) {
               moveTabToIsland(draggedTabId, island.id);
@@ -2101,6 +2273,12 @@ function closeIsland(islandId: string) {
           draggable
           onDragStart={() => setDraggedTabId(tab.id)}
           onDragEnd={() => setDraggedTabId(null)}
+          onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (draggedTabId) createIslandFromTabs(draggedTabId, tab.id);
+          }}
           onClick={() => switchTab(tab.id)}
           title={tab.url}
         >
@@ -2241,12 +2419,12 @@ function closeIsland(islandId: string) {
           <button
             className={`opera-action-button profile-action ${toolbarPanel === 'profile' ? 'action-active' : ''}`}
             onClick={() => toggleToolbarPanel('profile')}
-            title="Account"
-            aria-label="Account"
+            title="Profile"
+            aria-label="Profile"
             aria-expanded={toolbarPanel === 'profile'}
             aria-controls="browser-profile-panel"
           >
-            <span className="profile-toolbar-avatar" style={{ background: accountColor }}>{accountInitial}</span>
+            <span className="profile-toolbar-avatar" style={{ background: profileColor }}>{profileName.slice(0, 1).toUpperCase()}</span>
           </button>
 
         </div>
@@ -2257,7 +2435,7 @@ function closeIsland(islandId: string) {
 
             <div className="opera-panel-heading">
               <strong>
-                {toolbarPanel === 'profile' && 'My Account'}
+                {toolbarPanel === 'profile' && 'Browser Profile'}
               </strong>
 
               <button
@@ -2271,14 +2449,62 @@ function closeIsland(islandId: string) {
             {toolbarPanel === 'profile' && (
               <div id="browser-profile-panel" className="opera-panel-content profile-manager">
                 <div className="profile-current">
-                  <span className="profile-current-avatar" style={{ background: accountColor }}>{accountInitial}</span>
-                  <span className="profile-current-copy"><strong>{accountName}</strong><small><span className={`small-status ${connected ? 'connected' : ''}`} />{connected ? 'Connected' : 'Disconnected'}</small></span>
+                  <span className="profile-current-avatar" style={{ background: profileColor }}>{profileName.slice(0, 1).toUpperCase()}</span>
+                  <span className="profile-current-copy"><strong>{profileName}</strong><small><span className={`small-status ${connected ? 'connected' : ''}`} />{connected ? 'Connected' : 'Disconnected'}</small></span>
+                  <button className="profile-icon-button" title="Edit active profile" aria-label="Edit active profile" onClick={() => {
+                    const active = profiles.find((item) => item.id === activeProfileId);
+                    if (!active) return;
+                    setEditingProfileId(active.id);
+                    setEditingProfileName(active.name);
+                    setEditingProfileColor(active.color);
+                    setProfileActionError('');
+                  }}><Pencil size={15} /></button>
                 </div>
-                <button className="opera-panel-setting" onClick={() => { setToolbarPanel(null); setPage('profile'); }}><UserRound size={17} /> My Account</button>
+                <div className="profile-list-heading"><strong>Profiles</strong><span>{profiles.length}/8</span></div>
+                {profilesLoading ? <p className="profile-muted">Loading profiles…</p> : profiles.map((profile) => (
+                  <div className={`profile-list-item ${profile.id === activeProfileId ? 'is-active' : ''}`} key={profile.id}>
+                    <button className="profile-select-button" onClick={() => { setPendingProfileSwitch(profile); setPendingProfileDelete(null); }} disabled={profile.id === activeProfileId || profileBusy} title={profile.id === activeProfileId ? 'Active profile' : `Switch to ${profile.name}`}>
+                      <span className="profile-list-avatar" style={{ background: profile.color }}>{profile.name.slice(0, 1).toUpperCase()}</span>
+                      <span className="profile-list-copy"><strong>{profile.name}</strong><small>{profile.id === activeProfileId ? 'Active' : 'Switch profile'}</small></span>
+                      {profile.id === activeProfileId && <span className="profile-active-check"><Check size={15} /></span>}
+                    </button>
+                    {profile.id !== activeProfileId && !profile.isDefault && (
+                      <button className="profile-delete-button" onClick={() => { setPendingProfileDelete(profile); setPendingProfileSwitch(null); }} title={`Delete ${profile.name}`} aria-label={`Delete ${profile.name}`} disabled={profileBusy}><Trash2 size={14} /></button>
+                    )}
+                    {editingProfileId === profile.id && (
+                      <div className="profile-edit-form">
+                        <input aria-label="Profile name" maxLength={32} value={editingProfileName} onChange={(event) => setEditingProfileName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void saveProfileEdits(profile); }} />
+                        <label title="Profile colour"><input type="color" aria-label="Profile colour" value={editingProfileColor} onChange={(event) => setEditingProfileColor(event.target.value)} /></label>
+                        <button className="profile-icon-button profile-save-button" onClick={() => void saveProfileEdits(profile)} disabled={profileBusy || !editingProfileName.trim()} title="Save profile"><Check size={15} /></button>
+                        <button className="profile-icon-button" onClick={() => setEditingProfileId(null)} disabled={profileBusy} title="Cancel editing"><X size={15} /></button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {pendingProfileSwitch && (
+                  <div className="profile-confirm-row" role="group" aria-label="Confirm profile switch">
+                    <span>Switch to <strong>{pendingProfileSwitch.name}</strong>?</span>
+                    <button onClick={() => setPendingProfileSwitch(null)} disabled={profileBusy}>Cancel</button>
+                    <button className="profile-confirm-primary" onClick={() => void switchBrowserProfile(pendingProfileSwitch)} disabled={profileBusy}>{profileBusy ? 'Saving…' : 'Switch'}</button>
+                  </div>
+                )}
+                {pendingProfileDelete && (
+                  <div className="profile-confirm-row profile-delete-confirm" role="group" aria-label="Confirm profile deletion">
+                    <span>Delete <strong>{pendingProfileDelete.name}</strong> and its saved data?</span>
+                    <button onClick={() => setPendingProfileDelete(null)} disabled={profileBusy}>Cancel</button>
+                    <button className="profile-confirm-danger" onClick={() => void deleteBrowserProfile(pendingProfileDelete)} disabled={profileBusy}>{profileBusy ? 'Deleting…' : 'Delete'}</button>
+                  </div>
+                )}
+                <div className="profile-create-row">
+                  <input aria-label="New profile name" placeholder="New profile" maxLength={32} value={newProfileName} onChange={(event) => setNewProfileName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void createBrowserProfile(); }} />
+                  <button onClick={() => void createBrowserProfile()} disabled={profilesLoading || !newProfileName.trim() || profiles.length >= 8 || profileBusy}>{profileBusy ? '…' : 'Create'}</button>
+                </div>
+                {profileActionError && <p className="profile-error" role="alert">{profileActionError}</p>}
+                <button className="opera-panel-setting" onClick={() => { setToolbarPanel(null); setPage('profile'); }}><UserRound size={17} /> My Profile</button>
                 <button className="opera-panel-setting" onClick={() => { setToolbarPanel(null); setPage('settings'); }}><Settings size={17} /> Settings</button>
-                <button className="opera-panel-setting" onClick={() => void signOut()}><LogOut size={17} /> Sign out</button>
               </div>
             )}
+
 
           </div>
         )}
@@ -2547,6 +2773,15 @@ function closeIsland(islandId: string) {
 </div>
 
 <div className="sidebar-bottom">
+          <button
+            type="button"
+            className="sidebar-item mobile-tabs-button"
+            onClick={() => setTabSwitcherOpen(true)}
+            title="Tabs"
+            aria-label="Open tabs"
+          >
+            <span className="mobile-tabs-count">{tabs.length}</span>
+          </button>
   {sidebarFeatures.includes('settings') && (
     <button
       className={`sidebar-item ${page === 'settings' ? 'selected' : ''}`}
@@ -2684,7 +2919,7 @@ function closeIsland(islandId: string) {
 {!sessionToken && !sessionEnded ? (
   <div className="empty-state">
     <Globe size={40} />
-    <h3>{authError ? 'Nimbus could not connect' : 'Preparing your browser…'}</h3>
+    <h3>{authError ? 'Opera could not connect' : 'Preparing your browser…'}</h3>
     <p>
       {authError
         ? authError
@@ -3126,27 +3361,28 @@ function closeIsland(islandId: string) {
                 </section>
               )}
 
-              {/* Account dashboard */}
+              {/* Account profile dashboard */}
               {page === 'profile' && (
                 <section className="account-page" aria-labelledby="account-page-title">
                   <header className="account-page-heading">
-                    <div><p className="eyebrow">ACCOUNT</p><h1 id="account-page-title">My Account</h1><p>Your Nimbus Browser sign-in and browser identity.</p></div>
+                    <div><p className="eyebrow">ACCOUNT</p><h1 id="account-page-title">My Profile</h1><p>Manage your profile and browser identity.</p></div>
+                    <button className="theme-toggle" onClick={() => setToolbarPanel('profile')}><UserRound size={16}/> Profile menu</button>
                   </header>
                   <div className="account-hero-card">
-                    <div className="account-avatar" style={{background: accountColor}}>{accountInitial}</div>
-                    <div className="account-identity"><h2>{accountName}</h2><span>Signed-in account</span><small><i className={connected ? 'account-status-dot online' : 'account-status-dot'}/>{connected ? 'Browser connected' : 'Browser disconnected'}</small></div>
-                    <button className="theme-toggle account-edit-button" onClick={() => void signOut()}><LogOut size={15}/> Sign out</button>
+                    <div className="account-avatar" style={{background: profileColor}}>{profileName.slice(0,1).toUpperCase()}</div>
+                    <div className="account-identity"><h2>{profileName}</h2><span>{profiles.find(item => item.id === activeProfileId)?.isDefault ? 'Default browser profile' : 'Browser profile'}</span><small><i className={connected ? 'account-status-dot online' : 'account-status-dot'}/>{connected ? 'Browser connected' : 'Browser disconnected'}</small></div>
+                    <button className="theme-toggle account-edit-button" onClick={() => { const active = profiles.find(item => item.id === activeProfileId); if (!active) return; setEditingProfileId(active.id); setEditingProfileName(active.name); setEditingProfileColor(active.color); setProfileActionError(''); setToolbarPanel('profile'); }}><Pencil size={15}/> Edit Profile</button>
                   </div>
                   <div className="account-stats-grid">
                     <article className="account-stat-card"><Cloud/><strong>Cloud browser</strong><span>{connected ? 'Connected' : 'Not connected'}</span></article>
                     <article className="account-stat-card"><Monitor/><strong>Active session</strong><span>{connected ? '1 active device' : 'No active device'}</span></article>
-                    <article className="account-stat-card"><UserRound/><strong>Member since</strong><span>{accountSince}</span></article>
-                    <article className="account-stat-card"><LockKeyhole/><strong>Data isolation</strong><span>Private to your account</span></article>
+                    <article className="account-stat-card"><UserRound/><strong>Profiles</strong><span>{profiles.length} of 8 created</span></article>
+                    <article className="account-stat-card"><LockKeyhole/><strong>Profile isolation</strong><span>Separate browser context</span></article>
                   </div>
-                  <div className="account-section-card"><div className="account-section-heading"><div><h2>Your account</h2><p>Sign in with the same username and password on any device to get your saved workspace and recovery points back.</p></div></div>
-                    <div className="account-profile-list"><div className="account-profile-row"><span className="account-profile-avatar" style={{background: accountColor}}>{accountInitial}</span><span className="account-profile-name"><strong>{accountName}</strong><small>Username</small></span><span className="account-current-pill">Active</span></div></div>
+                  <div className="account-section-card"><div className="account-section-heading"><div><h2>Browser profiles</h2><p>Each profile has its own browser identity and saved workspace.</p></div><span>{profiles.length}/8</span></div>
+                    <div className="account-profile-list">{profiles.map(profile => <div className="account-profile-row" key={profile.id}><span className="account-profile-avatar" style={{background:profile.color}}>{profile.name.slice(0,1).toUpperCase()}</span><span className="account-profile-name"><strong>{profile.name}</strong><small>{profile.id === activeProfileId ? 'Current profile' : 'Available profile'}</small></span>{profile.id === activeProfileId ? <span className="account-current-pill">Current</span> : <button className="theme-toggle" onClick={() => { setPendingProfileSwitch(profile); setToolbarPanel('profile'); }}>Switch</button>}</div>)}</div>
                   </div>
-                  <div className="account-section-card account-security-card"><div><h2>Security & privacy</h2><p>Your data is kept separate from other accounts. Sign out or end your browser session when using a shared device.</p></div><button className="theme-toggle" onClick={() => void endSession()} disabled={!connected || endingSession}><LogOut size={15}/> End browser session</button></div>
+                  <div className="account-section-card account-security-card"><div><h2>Security & privacy</h2><p>Profile data is separated by browser profile. End your browser session when using a shared device.</p></div><button className="theme-toggle" onClick={() => void endSession()} disabled={!connected || endingSession}><LogOut size={15}/> End browser session</button></div>
                 </section>
               )}
 
@@ -3345,11 +3581,55 @@ function closeIsland(islandId: string) {
       </div>
 
       {/* Footer */}
+      {tabSwitcherOpen && (
+        <div className="tab-switcher" role="dialog" aria-label="Open tabs">
+          <div className="tab-switcher-header">
+            <strong>{tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'}</strong>
+            <button type="button" className="tab-switcher-done" onClick={() => setTabSwitcherOpen(false)}>Done</button>
+          </div>
+          <div className="tab-switcher-grid">
+            {tabs.map((tab) => {
+              let host = tab.url || '';
+              try { host = new URL(tab.url).hostname || tab.url; } catch { /* keep raw url */ }
+              const island = tabIslands.find((item) => item.tabIds.includes(tab.id));
+              return (
+                <div
+                  key={tab.id}
+                  className={`tab-card ${tab.active ? 'tab-card-active' : ''}`}
+                  style={island ? ({ borderTopColor: island.color } as CSSProperties) : undefined}
+                  onClick={() => pickTabFromSwitcher(tab.id)}
+                >
+                  <div className="tab-card-head">
+                    <Globe size={14} />
+                    <span>{tab.title || 'New Tab'}</span>
+                    <button
+                      type="button"
+                      aria-label="Close tab"
+                      onClick={(event) => closeTab(event, tab.id)}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <div className="tab-card-body">
+                    <Globe size={30} />
+                    <small>{!host || host === 'about:blank' ? 'Start page' : host}</small>
+                  </div>
+                </div>
+              );
+            })}
+            <button type="button" className="tab-card tab-card-new" onClick={newTabFromSwitcher}>
+              <Plus size={28} />
+              <span>New tab</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       <footer className="browser-footer">
         <span>
           {sessionEnded
             ? 'Session ended'
-            : activeTab?.title || 'Nimbus Browser'}
+            : activeTab?.title || 'Opera Browser'}
         </span>
 
         <span>
