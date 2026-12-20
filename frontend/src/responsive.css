@@ -1,0 +1,175 @@
+/* =========================================================
+   RESPONSIVE LAYER (additive only)
+   Loaded after index.css + App.css. Nothing above is edited;
+   every rule here only adds behaviour for other screen sizes.
+   ========================================================= */
+
+/* ---------- Global safety ---------- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+/* Index.css caps #root at 1126px with side borders; the browser UI
+   must always fill the full viewport on large / ultra-wide screens. */
+#root { width: 100%; max-width: 100%; border-inline: 0; text-align: left; }
+
+/* Dynamic viewport units: correct height on mobile browsers whose
+   address bar collapses (falls back to the existing 100vh). */
+@supports (height: 100dvh) {
+  .app { height: 100dvh; max-height: 100dvh; }
+  .sidebar,
+  .opera-menu,
+  .sidebar-setup-panel { height: 100dvh; min-height: 0; max-height: 100dvh; }
+}
+
+img, svg, video, canvas { max-width: 100%; }
+.app, .main-layout, .content-area, .library-page, .home-page { min-width: 0; }
+.app p, .app strong, .app small, .app h1, .app h2, .app h3 { overflow-wrap: anywhere; }
+
+/* Respect notches / rounded corners on phones */
+@supports (padding: max(0px)) {
+  .app {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sidebar { padding-left: max(5px, env(safe-area-inset-left)); }
+}
+
+/* Comfortable touch targets on touch devices (no change for mouse) */
+@media (pointer: coarse) {
+  .navigation-buttons button,
+  .toolbar-icon,
+  .opera-action-button,
+  .tab-close,
+  .new-tab { min-width: 32px; min-height: 32px; }
+  .sidebar-item { min-width: 38px; min-height: 38px; }
+  .speed-dial-menu-trigger { opacity: 1; visibility: visible; }
+  .address-form input,
+  .home-search input,
+  .speed-dial-edit-dialog input,
+  .find-in-page-bar input { font-size: 16px; } /* stops iOS zoom-on-focus */
+}
+
+/* ---------- Large desktops / ultra-wide ---------- */
+@media (min-width: 1600px) {
+  .home-page { max-width: 1280px; }
+  .library-page { max-width: 1200px; }
+  .account-page { width: min(100%, 1100px); }
+}
+@media (min-width: 2200px) {
+  .home-page { max-width: 1500px; }
+  .library-page { max-width: 1400px; }
+}
+
+/* ---------- Tablets & small laptops ---------- */
+@media (max-width: 1024px) {
+  .home-page,
+  .library-page { padding-left: clamp(14px, 4vw, 40px); padding-right: clamp(14px, 4vw, 40px); }
+  .find-in-page-bar { right: 14px; }
+}
+
+@media (max-width: 860px) {
+  .tabs-container > .tab-island,
+  .tabs-container > .standalone-tab { min-width: 0; }
+  .opera-toolbar-panel { right: 6px; }
+  .home-lower { grid-template-columns: 1fr; }
+  .settings-card { flex-wrap: wrap; gap: 10px; }
+}
+
+/* ---------- Large phones / small tablets ---------- */
+@media (max-width: 720px) {
+  .app { --sidebar-width: 44px; }
+
+  .tab-bar { padding-left: 4px; padding-right: 4px; gap: 4px; }
+  .tabs-container { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabs-container::-webkit-scrollbar { display: none; }
+  .tab, .tab-island .island-tab { max-width: 130px; }
+
+  .opera-toolbar, .toolbar { padding-left: 4px; padding-right: 4px; gap: 3px; }
+  .opera-toolbar-actions { overflow-x: auto; max-width: 52%; scrollbar-width: none; }
+  .opera-toolbar-actions::-webkit-scrollbar { display: none; }
+  .address-form, .address-form.opera-address-form { min-width: 60px; }
+
+  .home-page { padding-top: 18px; padding-bottom: 28px; }
+  .home-search { max-width: 100%; }
+  .speed-dial-grid { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
+  .section-heading { flex-wrap: wrap; gap: 4px; }
+
+  .history-item { flex-wrap: wrap; row-gap: 6px; }
+  .history-item time { margin-left: 26px; }
+  .download-actions { flex-wrap: wrap; }
+
+  .workguard-metrics-grid { grid-template-columns: 1fr; }
+  .browser-area { padding: 4px; }
+  .browser-screen { border-radius: 5px; }
+
+  .find-in-page-bar {
+    left: 8px; right: 8px; top: 74px;
+    max-width: none; flex-wrap: wrap; gap: 6px;
+  }
+  .find-in-page-bar input { flex: 1 1 100%; width: 100%; min-width: 0; }
+  .find-in-page-bar span { max-width: 100%; }
+}
+
+/* ---------- Phones ---------- */
+@media (max-width: 560px) {
+  .app { --sidebar-width: 40px; }
+  .sidebar { padding-left: 3px; padding-right: 3px; }
+  .sidebar-item { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+
+  .opera-logo { display: none; }
+  .tab, .tab-island .island-tab { max-width: 104px; }
+
+  /* Keep the address bar usable: hide secondary toolbar buttons that
+     remain reachable through the Opera menu. */
+  .bookmark-current { display: none; }
+  .opera-toolbar-actions { max-width: 46%; }
+
+  .opera-toolbar-panel,
+  .opera-toolbar-panel:has(.profile-manager) {
+    position: fixed; top: 66px; left: 8px; right: 8px;
+    width: auto; max-width: none;
+    max-height: calc(100dvh - 120px); overflow-y: auto;
+  }
+
+  .opera-menu { width: min(300px, 88vw); max-width: 88vw; }
+  .sidebar-setup-panel { left: 44px; width: min(310px, calc(100vw - 48px)); }
+
+  .speed-dial-edit-dialog { width: calc(100vw - 32px); max-width: 340px; padding: 18px; }
+  .speed-dial-context-menu { max-width: calc(100vw - 24px); }
+  .speed-dial-submenu { max-width: calc(100vw - 24px); }
+
+  .account-page { padding: 12px; }
+  .account-hero-card { flex-wrap: wrap; }
+  .account-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-list-item { padding: 10px; }
+
+  .browser-footer { padding: 0 6px; font-size: 8.5px; gap: 8px; }
+  .browser-footer span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* ---------- Very small phones (<= 380px) ---------- */
+@media (max-width: 380px) {
+  .app { --sidebar-width: 36px; }
+  .sidebar-item { width: 30px; min-width: 30px; height: 30px; min-height: 30px; }
+  .sidebar-item svg { width: 15px; height: 15px; }
+  .tab, .tab-island .island-tab { max-width: 84px; }
+  .opera-action-button { width: 24px; height: 24px; }
+  .navigation-buttons button, .toolbar-icon { width: 23px; }
+  .speed-dial-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-page { padding-left: 12px; padding-right: 12px; }
+  .account-stats-grid { grid-template-columns: 1fr; }
+  .sidebar-setup-panel { left: 40px; width: calc(100vw - 44px); }
+}
+
+/* ---------- Short / landscape screens ---------- */
+@media (max-height: 480px) {
+  .home-page { padding-top: 10px; padding-bottom: 16px; }
+  .home-heading { margin: 4px 0 10px; }
+  .speed-dial-edit-overlay { align-items: flex-start; overflow-y: auto; padding: 10px 0; }
+  .opera-menu, .sidebar-setup-panel, .opera-toolbar-panel { overflow-y: auto; }
+}
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
